@@ -1,0 +1,12 @@
+id,destino,lat,lon,estado,url
+1,España (Sevilla/Cádiz),36.53,-6.29,con_fuente,https://library.oapen.org/bitstream/20.500.12657/88413/1/9789004528680.pdf
+1,China,23.13,113.26,con_fuente,https://library.oapen.org/bitstream/20.500.12657/88413/1/9789004528680.pdf
+2,España (Sevilla/Cádiz),36.53,-6.29,con_fuente,https://library.oapen.org/bitstream/20.500.12657/88413/1/9789004528680.pdf
+2,China,23.13,113.26,con_fuente,https://library.oapen.org/bitstream/20.500.12657/88413/1/9789004528680.pdf
+24,China (Cantón),23.13,113.26,con_fuente,https://en.wikipedia.org/wiki/History_of_opium_in_China
+73,Brasil,-12.97,-38.5,con_fuente,https://www.statista.com/statistics/1150521/number-slaves-arrived-in-each-region
+73,Caribe,18.1,-76.8,con_fuente,https://www.statista.com/statistics/1150521/number-slaves-arrived-in-each-region
+73,América española,10.4,-75.5,con_fuente,https://www.statista.com/statistics/1150521/number-slaves-arrived-in-each-region
+61,Gran Bretaña,53.41,-2.98,con_fuente,https://en.wikipedia.org/wiki/Agriculture_in_Peru
+68,Estados Unidos,40.7,-74.0,sin_fuente,
+88,Gran Bretaña,53.41,-2.98,sin_fuente,

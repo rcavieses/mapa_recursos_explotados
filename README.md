@@ -3,13 +3,19 @@
 Visualización interactiva de los flujos de extracción de recursos durante la era
 colonial: de la colonia de origen a la metrópoli de cada imperio.
 
-- **Mapa Leaflet** con nube de partículas animada por flujo; la **densidad** ∝
-  volumen extraído (escala logarítmica) y el **color** indica la calidad de la fuente.
+- **Mapa Leaflet** con nube de partículas animada por flujo. El **color** indica el
+  estado de verificación de la cifra; la densidad solo refleja volumen cuando hay fuente.
+  Las líneas punteadas señalan destinos supuestos o sin fuente.
 - **Filtros** por año, imperio, categoría (minería, agricultura, forestal,
-  alimentario), región y confianza mínima.
+  alimentario, trata de personas), región, estado de la cifra y tipo de referencia.
 - **Pestaña de fuentes** consultable, con enlaces DOI/ISBN.
 
-Datos: [`colonial_resources_doi.csv`](colonial_resources_doi.csv) (90 registros).
+Datos: [`colonial_resources_doi.csv`](colonial_resources_doi.csv) (90 registros, 87 en el
+mapa), [`destinos.csv`](destinos.csv) y [`CAMBIOS.md`](CAMBIOS.md).
+
+> **Estado de los datos (diciembre 2026):** la mayoría de las cifras está **sin verificar**.
+> Revise `estado_verificacion` antes de citar. El DOI de Zenodo corresponde a la versión
+> anterior, que contiene volúmenes erróneos.
 
 ## Desarrollo
 

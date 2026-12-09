@@ -5,6 +5,8 @@
 
 ---
 
+> Nota (diciembre 2026): documento de trabajo del prototipo inicial. La atribución del DOI `10.5281/zenodo.1119592` está por confirmar y las cifras aquí citadas no equivalen a las del CSV. Ver `RESUMEN_EJECUTIVO.md`.
+
 ## 1. Hallazgo central
 
 **No existe una única base de datos cuantitativa que integre todos los flujos de recursos coloniales a lo largo de todo el período (c. 1440–1960).** La evidencia disponible es un mosaico de fuentes con granularidad, cobertura temporal y nivel de confianza muy desiguales.

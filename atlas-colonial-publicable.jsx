@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { MapContainer, TileLayer, CircleMarker, Polyline, Popup, useMap } from "react-leaflet";
+import { MapContainer, TileLayer, CircleMarker, Polyline, Popup, GeoJSON, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
+import { feature } from "topojson-client";
+import worldTopo from "world-atlas/countries-110m.json";
 import {
-  DATASET, IMPERIOS, CATEGORIAS, REGIONES, YEAR_MIN, YEAR_MAX, EMPIRE_CAPITALS
+  DATASET, ALL_RECORDS, IMPERIOS, CATEGORIAS, REGIONES, YEAR_MIN, YEAR_MAX, EMPIRE_CAPITALS
 } from "./src/data/colonialData.js";
 
 // ══════════════════════════════════════════════════════════════════════════════════
@@ -10,9 +12,14 @@ import {
 // Datos: colonial_resources_doi.csv · Mapa Leaflet + nube de partículas + fuentes
 // ══════════════════════════════════════════════════════════════════════════════════
 
-const CONFIDENCE_COLORS = {
-  5: "#1e40af", 4: "#2563eb", 3: "#f59e0b", 2: "#f97316", 1: "#dc2626"
+const STATUS = {
+  verificado_secundaria: { label: "Cifra con fuente secundaria", color: "#22c55e" },
+  plausible_sin_confirmar: { label: "Cifra plausible, por confirmar", color: "#38bdf8" },
+  sin_verificar: { label: "Sin verificar", color: "#f59e0b" },
+  cifra_retirada: { label: "Cifra retirada por errónea", color: "#ef4444" }
 };
+const colorOf = (flow) => (STATUS[flow.status] || STATUS.sin_verificar).color;
+const labelOf = (flow) => (STATUS[flow.status] || STATUS.sin_verificar).label;
 
 const CONFIDENCE_LABELS = {
   5: "★★★★★ Artículo con DOI",
@@ -23,22 +30,16 @@ const CONFIDENCE_LABELS = {
 };
 
 const CATEGORY_EMOJI = {
-  "MINERÍA": "⛏️", "AGRICULTURA": "🌾", "FORESTAL": "🌲", "ALIMENTARIO": "🐟"
+  "MINERÍA": "⛏️", "AGRICULTURA": "🌾", "FORESTAL": "🌲", "ALIMENTARIO": "🐟", "TRATA DE PERSONAS": "⛓️"
 };
 
-// ── Magnitud → densidad de la nube de partículas (escala logarítmica) ──────────
-const LOG_QUANTITIES = DATASET.filter(d => d.quantity).map(d => Math.log10(d.quantity));
-const LOG_MIN = Math.min(...LOG_QUANTITIES);
-const LOG_MAX = Math.max(...LOG_QUANTITIES);
-
-function flowWeight(flow) {
-  if (flow.quantity) return (Math.log10(flow.quantity) - LOG_MIN) / (LOG_MAX - LOG_MIN);
-  return null;
-}
+// ── Densidad de la nube: solo refleja volumen cuando la cifra tiene sustento ──
+// (log10 dentro de cada unidad no es posible con tan pocas cifras verificadas)
 function particleCount(flow) {
-  const w = flowWeight(flow);
-  if (w == null) return 6 + flow.intensity * 4;
-  return Math.round(14 + w * 80);
+  if (flow.status === "verificado_secundaria" && flow.quantity) {
+    return Math.round(Math.min(80, 12 + 8 * Math.log10(flow.quantity)));
+  }
+  return 18;
 }
 function hexToRgb(hex) {
   const n = parseInt(hex.slice(1), 16);
@@ -73,17 +74,17 @@ function ParticleFlowLayer({ flows }) {
     const sets = new Map();
     function syncParticles() {
       const current = flowsRef.current;
-      const ids = new Set(current.map(f => f.id));
+      const ids = new Set(current.map(f => f.key));
       for (const [id, set] of sets) {
         if (!ids.has(id) && !set.dying) { set.dying = true; set.deathElapsed = 0; }
       }
       for (const flow of current) {
-        const existing = sets.get(flow.id);
+        const existing = sets.get(flow.key);
         if (existing) { existing.flow = flow; existing.dying = false; continue; }
         if (flow.lat == null || !flow.dest) continue;
         const count = particleCount(flow);
         const spread = 2 + Math.sqrt(count);
-        const [r, g, b] = hexToRgb(CONFIDENCE_COLORS[flow.confidence]);
+        const [r, g, b] = hexToRgb(colorOf(flow));
         const baseSpeed = 0.10 + Math.random() * 0.04;
         const travel = 1 / baseSpeed;
         const particles = Array.from({ length: count }, (_, i) => ({
@@ -93,7 +94,7 @@ function ParticleFlowLayer({ flows }) {
           wobble: Math.random() * Math.PI * 2,
           size: 0.8 + Math.random() * 1.6
         }));
-        sets.set(flow.id, { flow, particles, rgb: [r, g, b], elapsed: 0 });
+        sets.set(flow.key, { flow, particles, rgb: [r, g, b], elapsed: 0 });
       }
     }
     syncParticles();
@@ -113,7 +114,7 @@ function ParticleFlowLayer({ flows }) {
         if (set.dying) {
           set.deathElapsed += dt;
           lifeFade = 1 - set.deathElapsed / FADE_OUT;
-          if (lifeFade <= 0) { sets.delete(set.flow.id); continue; }
+          if (lifeFade <= 0) { sets.delete(set.flow.key); continue; }
         }
         const a = map.latLngToContainerPoint([set.flow.lat, set.flow.lon]);
         const c = map.latLngToContainerPoint(set.flow.dest);
@@ -190,9 +191,35 @@ function SourceLinks({ value }) {
   );
 }
 
+// Los anillos que cruzan el antimeridiano (Rusia, Fiyi) se desenvuelven para que
+// Leaflet no trace franjas horizontales. Se omite la Antártida.
+const unwrap = ring =>
+  ring.some((p, i) => i && Math.abs(p[0] - ring[i - 1][0]) > 180)
+    ? ring.map(([x, y]) => [x < 0 ? x + 360 : x, y])
+    : ring;
+const WORLD = (() => {
+  const geo = feature(worldTopo, worldTopo.objects.countries);
+  const features = geo.features.filter(f => f.id !== "010").map(f => {
+    const { type, coordinates } = f.geometry;
+    const next = type === "Polygon"
+      ? coordinates.map(unwrap)
+      : coordinates.map(poly => poly.map(unwrap));
+    return { ...f, geometry: { type, coordinates: next } };
+  });
+  return { ...geo, features };
+})();
+const N_IMPERIOS = new Set(
+  IMPERIOS.filter(i => i !== "Posindependencia").flatMap(i => i.split("/").map(x => x.trim()))
+).size;
+
+const SLIDER_MIN = Math.floor(YEAR_MIN / 10) * 10;
+const SLIDER_MAX = Math.ceil(YEAR_MAX / 10) * 10;
+
 export default function ColonialAtlas() {
   const [tab, setTab] = useState("mapa");
   const [year, setYear] = useState(1700);
+  const [showFilters, setShowFilters] = useState(false);
+  const [selectedStatus, setSelectedStatus] = useState(null);
   const [playing, setPlaying] = useState(false);
   const [selectedImperio, setSelectedImperio] = useState(null);
   const [selectedCategoria, setSelectedCategoria] = useState(null);
@@ -203,46 +230,51 @@ export default function ColonialAtlas() {
 
   const visibleFlows = useMemo(() => {
     return DATASET.filter(flow => {
-      if (flow.lat == null || !flow.dest) return false;
+      if (flow.lat == null || !flow.destinos.length) return false;
       const inRange = year >= flow.year_start && year <= flow.year_end;
       const impMatch = !selectedImperio || flow.imperio === selectedImperio;
       const catMatch = !selectedCategoria || flow.categoria === selectedCategoria;
       const regMatch = !selectedRegion || flow.region === selectedRegion;
       const confMatch = flow.confidence >= minConfidence;
+      if (selectedStatus && flow.status !== selectedStatus) return false;
       return inRange && impMatch && catMatch && regMatch && confMatch;
     });
-  }, [year, selectedImperio, selectedCategoria, selectedRegion, minConfidence]);
+  }, [year, selectedImperio, selectedCategoria, selectedRegion, minConfidence, selectedStatus]);
+
+  // Un arco por destino
+  const arcs = useMemo(() => visibleFlows.flatMap(f =>
+    f.destinos.map((d, i) => ({ ...f, key: `${f.id}-${i}`, dest: d.coords, destName: d.name, destEstado: d.estado }))
+  ), [visibleFlows]);
 
   useEffect(() => {
     if (!playing) return;
     const interval = setInterval(() => {
-      setYear(y => (y >= YEAR_MAX ? YEAR_MIN : y + 10));
+      setYear(y => (y + 10 > SLIDER_MAX ? SLIDER_MIN : y + 10));
     }, 500);
     return () => clearInterval(interval);
   }, [playing]);
 
-  const visibleCapitals = useMemo(() => {
-    const set = new Set(visibleFlows.map(f => f.imperio.split("/")[0].trim()));
-    return [...set]
-      .map(name => ({ name, cap: EMPIRE_CAPITALS[name] }))
-      .filter(c => c.cap);
-  }, [visibleFlows]);
+  const visibleDestinations = useMemo(() => {
+    const m = new Map();
+    for (const a of arcs) m.set(a.destName, a.dest);
+    return [...m].map(([name, coords]) => ({ name, coords }));
+  }, [arcs]);
 
   // Datos para la pestaña de fuentes (filtrados por búsqueda)
   const sourceRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     const rows = q
-      ? DATASET.filter(d =>
+      ? ALL_RECORDS.filter(d =>
           [d.recurso, d.imperio, d.colonia, d.pais_actual, d.source, d.doi_isbn, d.categoria]
             .join(" ").toLowerCase().includes(q))
-      : DATASET;
+      : ALL_RECORDS;
     return rows;
   }, [search]);
 
   return (
-    <div className="w-full h-screen bg-gradient-to-br from-slate-900 to-slate-800 text-white flex flex-col">
+    <div className="w-full h-[100dvh] bg-gradient-to-br from-slate-900 to-slate-800 text-white flex flex-col">
       {/* Barra superior con pestañas */}
-      <div className="flex items-center gap-2 px-4 py-3 border-b border-slate-700">
+      <div className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-slate-700">
         <h1 className="text-xl font-bold mr-4">📊 Atlas Colonial</h1>
         {[["mapa", "🗺️ Mapa"], ["fuentes", "📚 Fuentes"]].map(([key, label]) => (
           <button
@@ -255,13 +287,19 @@ export default function ColonialAtlas() {
             {label}
           </button>
         ))}
-        <span className="ml-auto text-xs text-slate-400">{DATASET.length} registros · {IMPERIOS.length} imperios</span>
+        <span className="ml-auto text-xs text-slate-400">{DATASET.length} registros · {N_IMPERIOS} imperios</span>
       </div>
 
       {tab === "mapa" ? (
-        <div className="flex flex-1 gap-4 p-4 min-h-0">
+        <div className="flex flex-col md:flex-row flex-1 gap-2 md:gap-4 p-2 md:p-4 min-h-0">
           {/* Panel izquierdo */}
-          <div className="w-64 bg-slate-800 rounded-lg p-4 overflow-auto shrink-0">
+          <button
+            onClick={() => setShowFilters(!showFilters)}
+            className="md:hidden bg-slate-700 rounded px-3 py-2 text-sm"
+          >
+            {showFilters ? "Ocultar filtros" : "Filtros"} · {year} · {visibleFlows.length} flujos
+          </button>
+          <div className={`${showFilters ? "block max-h-[55dvh]" : "hidden"} md:block md:max-h-none w-full md:w-64 bg-slate-800 rounded-lg p-4 overflow-auto shrink-0`}>
             <button
               onClick={() => setShowMethodology(!showMethodology)}
               className="w-full bg-amber-600 hover:bg-amber-700 px-3 py-2 rounded mb-4 text-sm"
@@ -272,21 +310,32 @@ export default function ColonialAtlas() {
             {showMethodology && (
               <div className="bg-slate-700 rounded p-3 mb-4 text-xs space-y-2">
                 <p>Cada flujo va de la <strong>colonia</strong> de extracción a la <strong>metrópoli</strong> del imperio.</p>
-                <p>La <strong>densidad</strong> de la nube ∝ volumen extraído (escala logarítmica; unidades mixtas).</p>
-                <p>El <strong>color</strong> indica la calidad de la fuente (★). Consulta la pestaña <strong>Fuentes</strong> para los DOI/ISBN.</p>
+                <p>La <strong>densidad</strong> solo refleja el volumen en las cifras con fuente; el resto usa una densidad fija.</p>
+                <p>El <strong>color</strong> indica el estado de verificación de la cifra. Las estrellas describen solo el tipo de referencia. Valores en dólares y porcentajes no se han verificado.</p>
               </div>
             )}
 
             <div>
               <label className="block text-sm font-bold mb-2">Año: {year}</label>
-              <input type="range" min={YEAR_MIN} max={YEAR_MAX} step="10" value={year} onChange={(e) => setYear(+e.target.value)} className="w-full" />
+              <input type="range" min={SLIDER_MIN} max={SLIDER_MAX} step="10" value={year} onChange={(e) => setYear(+e.target.value)} className="w-full" />
               <button onClick={() => setPlaying(!playing)} className="w-full bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded mt-2 text-sm">
                 {playing ? "⏸ Pausar" : "▶ Reproducir"}
               </button>
             </div>
 
             <div className="mt-4">
-              <label className="block text-sm font-bold mb-2">Confianza mínima:</label>
+              <label className="block text-sm font-bold mb-2">Estado de la cifra:</label>
+              <select value={selectedStatus || ""} onChange={(e) => setSelectedStatus(e.target.value || null)} className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm">
+                <option value="">Todos</option>
+                {Object.entries(STATUS).map(([k, s]) => <option key={k} value={k}>{s.label}</option>)}
+              </select>
+              {Object.entries(STATUS).map(([k, s]) => (
+                <p key={k} className="text-xs mt-1"><span style={{ color: s.color }}>●</span> {s.label}</p>
+              ))}
+            </div>
+
+            <div className="mt-4">
+              <label className="block text-sm font-bold mb-2">Tipo de referencia mínimo:</label>
               <select value={minConfidence} onChange={(e) => setMinConfidence(+e.target.value)} className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm">
                 {[1, 2, 3, 4, 5].map(c => <option key={c} value={c}>{CONFIDENCE_LABELS[c]}</option>)}
               </select>
@@ -318,48 +367,55 @@ export default function ColonialAtlas() {
 
             <div className="mt-4 text-xs">
               <p className="font-bold mb-2">Flujos visibles: {visibleFlows.length} / {DATASET.length}</p>
-              <p className="text-slate-400">La <strong>densidad</strong> de cada nube representa el volumen extraído; el <strong>color</strong>, la calidad de la fuente.</p>
+              <p className="text-slate-400">El <strong>color</strong> indica si la cifra está verificada.</p>
             </div>
           </div>
 
           {/* Mapa central */}
-          <div className="flex-1 bg-slate-700 rounded-lg overflow-hidden relative min-w-0">
+          <div className="flex-1 min-h-0 bg-slate-700 rounded-lg overflow-hidden relative min-w-0">
             <MapContainer center={[20, 0]} zoom={2} minZoom={2} worldCopyJump className="w-full h-full" style={{ background: "#0f172a" }}>
-              <TileLayer
-                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
-                url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+              {/* Mapa base local (Natural Earth): sin servicios externos ni claves */}
+              <GeoJSON
+                data={WORLD}
+                interactive={false}
+                attribution="Natural Earth"
+                style={{ color: "#475569", weight: 0.6, fillColor: "#1e293b", fillOpacity: 1 }}
               />
 
-              {visibleFlows.map(flow => (
+              {arcs.map(a => (
                 <Polyline
-                  key={`line-${flow.id}`}
-                  positions={[[flow.lat, flow.lon], flow.dest]}
-                  pathOptions={{ color: CONFIDENCE_COLORS[flow.confidence], weight: 1, opacity: 0.15 }}
+                  key={`line-${a.key}`}
+                  positions={[[a.lat, a.lon], a.dest]}
+                  pathOptions={{ color: colorOf(a), weight: 1, opacity: 0.15, dashArray: a.destEstado === "con_fuente" ? null : "4 6" }}
                 />
               ))}
 
-              <ParticleFlowLayer flows={visibleFlows} />
+              <ParticleFlowLayer flows={arcs} />
 
               {visibleFlows.map(flow => (
                 <CircleMarker
                   key={`pt-${flow.id}`}
                   center={[flow.lat, flow.lon]}
                   radius={5}
-                  pathOptions={{ color: "#fff", weight: 1, fillColor: CONFIDENCE_COLORS[flow.confidence], fillOpacity: 0.9 }}
+                  pathOptions={{ color: "#fff", weight: 1, fillColor: colorOf(flow), fillOpacity: 0.9 }}
                 >
                   <Popup>
                     <div className="text-xs" style={{ maxWidth: 260 }}>
                       <p className="font-bold text-sm">{CATEGORY_EMOJI[flow.categoria] || ""} {flow.recurso}</p>
-                      <p style={{ color: "#b45309" }}>{flow.colonia} ({flow.pais_actual}) → {flow.capital}</p>
+                      <p style={{ color: "#b45309" }}>{flow.colonia} ({flow.pais_actual}) → {flow.destinos.map(d => d.name + (d.estado === "con_fuente" ? "" : d.estado === "supuesto" ? " (metrópoli supuesta)" : " (sin fuente)")).join(", ")}</p>
                       <p className="mt-1"><strong>Imperio:</strong> {flow.imperio}</p>
                       <p><strong>Período:</strong> {flow.year_start}–{flow.year_end}</p>
                       {flow.quantity != null && (
                         <p><strong>Volumen:</strong> {flow.quantity.toLocaleString()} {flow.unit}</p>
                       )}
-                      {flow.valor_usd && <p><strong>Valor est.:</strong> {flow.valor_usd}</p>}
-                      {flow.pct_world != null && <p><strong>% prod. mundial (pico):</strong> {flow.pct_world}%</p>}
+                      {flow.valor_usd && <p><strong>Valor est. (sin verificar):</strong> {flow.valor_usd}</p>}
+                      {flow.pct_world != null && <p><strong>% prod. mundial (sin verificar):</strong> {flow.pct_world}%</p>}
                       <p className="mt-1"><strong>Mano de obra:</strong> {flow.labor}</p>
-                      <p style={{ color: "#1d4ed8" }} className="mt-1">{CONFIDENCE_LABELS[flow.confidence]}</p>
+                      <p className="mt-1 font-bold"><span style={{ color: colorOf(flow) }}>●</span> {labelOf(flow)}</p>
+                      {flow.status_note && <p>{flow.status_note}</p>}
+                      {flow.status_url && <p><a href={flow.status_url} target="_blank" rel="noreferrer">Ver fuente de verificación</a></p>}
+                      {flow.context !== "colonial" && <p>Contexto: {flow.context === "mixto" ? "el periodo incluye años posteriores a la independencia" : "posterior a la independencia"}</p>}
+                      <p style={{ color: "#1d4ed8" }}>Referencia: {CONFIDENCE_LABELS[flow.confidence]}</p>
                       {flow.notes && <p className="mt-2 italic" style={{ borderTop: "1px solid #cbd5e1", paddingTop: 4 }}>{flow.notes}</p>}
                       <p className="mt-2" style={{ color: "#475569" }}><strong>Fuente:</strong> {flow.source}</p>
                     </div>
@@ -367,18 +423,15 @@ export default function ColonialAtlas() {
                 </CircleMarker>
               ))}
 
-              {visibleCapitals.map(c => (
+              {visibleDestinations.map(c => (
                 <CircleMarker
-                  key={`cap-${c.name}`}
-                  center={c.cap.coords}
+                  key={`dest-${c.name}`}
+                  center={c.coords}
                   radius={6}
                   pathOptions={{ color: "#fbbf24", weight: 2, fillColor: "#1e293b", fillOpacity: 0.9 }}
                 >
                   <Popup>
-                    <div className="text-xs">
-                      <p className="font-bold">{c.cap.name}</p>
-                      <p style={{ color: "#475569" }}>Metrópoli — {c.name}</p>
-                    </div>
+                    <div className="text-xs"><p className="font-bold">Destino: {c.name}</p></div>
                   </Popup>
                 </CircleMarker>
               ))}
@@ -394,9 +447,9 @@ export default function ColonialAtlas() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar recurso, colonia, imperio, autor…"
-              className="bg-slate-800 border border-slate-600 rounded px-3 py-2 text-sm w-96"
+              className="bg-slate-800 border border-slate-600 rounded px-3 py-2 text-sm w-full max-w-96"
             />
-            <span className="text-xs text-slate-400">{sourceRows.length} de {DATASET.length} registros</span>
+            <span className="text-xs text-slate-400">{sourceRows.length} de {ALL_RECORDS.length} registros</span>
           </div>
           <div className="flex-1 overflow-auto rounded-lg border border-slate-700">
             <table className="w-full text-xs border-collapse">
@@ -408,6 +461,7 @@ export default function ColonialAtlas() {
                   <th className="px-3 py-2 font-bold">Período</th>
                   <th className="px-3 py-2 font-bold">Fuente principal</th>
                   <th className="px-3 py-2 font-bold">DOI / ISBN</th>
+                  <th className="px-3 py-2 font-bold">Estado de la cifra</th>
                 </tr>
               </thead>
               <tbody>
@@ -421,6 +475,12 @@ export default function ColonialAtlas() {
                     <td className="px-3 py-2 whitespace-nowrap">{d.year_start}–{d.year_end}</td>
                     <td className="px-3 py-2">{d.source}</td>
                     <td className="px-3 py-2"><SourceLinks value={d.doi_isbn} /></td>
+                    <td className="px-3 py-2 min-w-56">
+                      <span style={{ color: colorOf(d) }}>●</span> {labelOf(d)}
+                      {d.duplicate_of && <div>Duplicado del registro {d.duplicate_of}</div>}
+                      {d.status_note && <div className="text-slate-400">{d.status_note}</div>}
+                      {d.status_url && <a href={d.status_url} target="_blank" rel="noreferrer" className="text-blue-400 underline">fuente</a>}
+                    </td>
                   </tr>
                 ))}
               </tbody>

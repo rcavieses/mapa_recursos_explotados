@@ -1,9 +1,12 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // Carga y normalización del dataset colonial (colonial_resources_doi.csv)
 // El CSV no trae coordenadas, así que se geocodifica por país actual / región.
-// La "confianza" se deriva del tipo de fuente (DOI > ISBN > archivo > web).
+// `confidence` describe solo el TIPO de referencia (DOI > ISBN > archivo > web);
+// la verificación de la cifra va aparte, en `estado_verificacion`.
+// Los destinos reales vienen de destinos.csv.
 // ══════════════════════════════════════════════════════════════════════════════
 import csvRaw from "../../colonial_resources_doi.csv?raw";
+import destRaw from "../../destinos.csv?raw";
 
 // ── Parser CSV robusto (maneja comillas y comas internas) ─────────────────────
 function parseCSV(text) {
@@ -34,7 +37,9 @@ const COLONY_COORDS = {
   "México/Guatemala": [17.0, -94.0],
   "Bolivia/Perú": [-19.58, -65.75],
   "Perú": [-12.0, -76.5],
+  "Bolivia": [-19.58, -65.75],
   "Colombia": [4.6, -74.1],
+  "Venezuela": [11.0, -63.9],
   "Brasil": [-12.97, -38.5],
   "India": [22.0, 79.0],
   "Bangladesh": [23.7, 90.4],
@@ -125,37 +130,30 @@ function num(v) {
   return Number.isFinite(n) ? n : null;
 }
 
+// ── Destinos explícitos por registro (puede haber varios) ─────────────────────
+const DESTINOS = {};
+for (const [id, name, lat, lon, estado] of parseCSV(destRaw.trim()).slice(1)) {
+  (DESTINOS[id] ||= []).push({ name, coords: [Number(lat), Number(lon)], estado });
+}
+
 // ── Construcción del dataset normalizado ──────────────────────────────────────
 const rows = parseCSV(csvRaw.trim());
 const header = rows[0];
 const idx = Object.fromEntries(header.map((h, i) => [h.trim(), i]));
-const SHIFT_FROM = idx["periodo_inicio"]; // columnas a partir de aquí se corren
 
-export const DATASET = rows.slice(1).map(r => {
-  // Algunas filas del CSV traen la columna `recurso` vacía (el nombre quedó en
-  // `subcategoria`) más una coma extra al final, lo que desplaza todas las
-  // columnas posteriores. Se detecta porque `recurso` contiene un año, y se
-  // remapea: el nombre se toma de `subcategoria` y las columnas
-  // periodo_inicio..notas se leen una posición a la izquierda (doi_isbn se queda).
-  const shifted = /^\d{3,4}$/.test((r[idx["recurso"]] ?? "").trim());
-  const get = (k) => {
-    const j = idx[k];
-    if (shifted) {
-      if (k === "recurso") return (r[idx["subcategoria"]] ?? "").trim();
-      if (k === "doi_isbn") return (r[j] ?? "").trim();
-      if (j >= SHIFT_FROM) return (r[j - 1] ?? "").trim();
-    }
-    return (r[j] ?? "").trim();
-  };
+export const ALL_RECORDS = rows.slice(1).map(r => {
+  const get = (k) => (r[idx[k]] ?? "").trim();
+  const id = get("id");
   const imperio = get("imperio");
   const pais = get("pais_actual");
   const region = get("region");
   const coords = COLONY_COORDS[pais] || REGION_COORDS[region] || null;
   const cap = capitalOf(imperio);
+  const destinos = DESTINOS[id] ||
+    (cap ? [{ name: cap.name, coords: cap.coords, estado: "supuesto" }] : []);
   const pct = num(get("porcentaje_produccion_mundial_pico"));
-  const quantity = num(get("volumen_total"));
   return {
-    id: get("id"),
+    id,
     imperio,
     colonia: get("colonia"),
     pais_actual: pais,
@@ -165,7 +163,7 @@ export const DATASET = rows.slice(1).map(r => {
     recurso: get("recurso"),
     year_start: num(get("periodo_inicio")),
     year_end: num(get("periodo_fin")),
-    quantity,
+    quantity: num(get("volumen_total")),
     unit: get("unidad") === "ND" ? null : get("unidad"),
     valor_usd: get("valor_usd1960_estimado") === "ND" ? null : get("valor_usd1960_estimado"),
     pct_world: pct,
@@ -174,14 +172,22 @@ export const DATASET = rows.slice(1).map(r => {
     source: get("fuente_principal"),
     notes: get("notas"),
     doi_isbn: get("doi_isbn"),
+    original: get("volumen_original"),
+    status: get("estado_verificacion"),
+    status_note: get("nota_verificacion"),
+    status_url: get("url_verificacion"),
+    context: get("contexto_politico"),
+    duplicate_of: get("duplicado_de"),
     confidence: confidenceFrom(get("doi_isbn")),
     intensity: intensityFrom(pct),
     lat: coords ? coords[0] : null,
     lon: coords ? coords[1] : null,
-    dest: cap ? cap.coords : null,
-    capital: cap ? cap.name : null
+    destinos
   };
 }).filter(d => d.year_start != null);
+
+// Los duplicados se conservan en la tabla de fuentes, pero no en el mapa
+export const DATASET = ALL_RECORDS.filter(d => !d.duplicate_of);
 
 // ── Listas únicas para los filtros ────────────────────────────────────────────
 const uniq = (arr) => [...new Set(arr)].filter(Boolean).sort();
