@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { MapContainer, TileLayer, CircleMarker, Polyline, Popup, GeoJSON, useMap } from "react-leaflet";
+import { MapContainer, CircleMarker, Polyline, Popup, GeoJSON, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import { feature } from "topojson-client";
 import worldTopo from "world-atlas/countries-110m.json";
