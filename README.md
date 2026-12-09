@@ -30,8 +30,8 @@ Stack: React 18 + Vite + Tailwind v4 + Leaflet.
 
 ## Autores
 
-- **Ricardo Cavieses Núñez** — Dpto. de Ing. en Pesquerías, Universidad Autónoma
-  de Baja California Sur, México. [ORCID 0000-0002-8072-5583](https://orcid.org/0000-0002-8072-5583), cavieses@uabcs.mx
+- **Ricardo Cavieses Núñez** — Investigador invitado, El Colegio de la Frontera Sur
+  (ECOSUR), México. [ORCID 0000-0002-8072-5583](https://orcid.org/0000-0002-8072-5583), rcavieses@gmail.com
 - **Diana Peña-Bastalla** — Department of Anthropology, University of California,
   San Diego, USA.
 
