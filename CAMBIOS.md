@@ -61,3 +61,5 @@ Generado al aplicar las correcciones sobre el commit 50aec3e. El valor original 
 | 37 | notas | 33% caucho mundial; VOC/Holanda | 33% caucho mundial (sin verificar) | La VOC se disolvió en 1799 |
 | 59 | colonia | Nueva España | Isla Margarita | La propia nota ubica las perlas en Margarita |
 | 59 | pais_actual | México | Venezuela | La propia nota ubica las perlas en Margarita |
+| 12 | notas | Witwatersrand; ciudad más grande del S del Ecuador | Witwatersrand | Comentario ajeno al flujo de oro |
+| 13 | notas | Copperbelt; violencia extrema bajo Leopoldo II | Katanga (Copperbelt); el periodo incluye el Estado Libre del Congo de Leopoldo II (1885–1908) y el Congo Belga (1908–1960) | No mezclar los dos regímenes |
